@@ -158,7 +158,7 @@ class _AddListingScreenState extends State<AddListingScreen> {
       _selectedTags = Set<String>.from(widget.existingListing!.tags);
 
       if (!isEditing) {
-        _onCategorySelected(listing.category);
+        _categoryFields = _parseCategoryFields(listing.category);
       }
       _prePopulateDynamicForms(listing);
     }
@@ -281,8 +281,16 @@ class _AddListingScreenState extends State<AddListingScreen> {
       _latitude = draft["lat"] ?? 0;
       _longitude = draft["lng"] ?? 0;
 
-      _selectedCategoryId = draft["categoryId"];
-      _selectedCategoryName = draft["categoryName"];
+      _selectedCategoryId = draft["categoryId"]?.toString();
+      final rawCategoryName = draft["categoryName"]?.toString();
+      _selectedCategoryName =
+          (rawCategoryName != null && rawCategoryName.isNotEmpty)
+              ? rawCategoryName
+              : _resolveCategoryNameFromId(_selectedCategoryId);
+
+      // Reconstruct category schema before _draftLoaded flips true so Step 4
+      // mounts DynamicCategoryForm with all prepopulated category fields.
+      _categoryFields = _parseCategoryFields(_selectedCategoryName);
 
       _basicFormCtrl.values = Map<String, dynamic>.from(draft["basic"] ?? {});
 
@@ -315,8 +323,7 @@ class _AddListingScreenState extends State<AddListingScreen> {
           "value": TextEditingController(text: field["value"]),
         });
       }
-    });
-    setState(() {
+
       _draftLoaded = true;
     });
   }
@@ -430,9 +437,18 @@ class _AddListingScreenState extends State<AddListingScreen> {
     }
   }
 
-  void _onCategorySelected(String name) {
-    late Map<String, dynamic>? categorySchema;
-    _categoryFields = null;
+  String? _resolveCategoryNameFromId(String? categoryId) {
+    if (categoryId == null || categoryId.isEmpty) return null;
+    for (final cat in _categories) {
+      if (cat.id == categoryId && cat.name.isNotEmpty) {
+        return cat.name;
+      }
+    }
+    return null;
+  }
+
+  List<CategoryField>? _parseCategoryFields(String? name) {
+    final Map<String, dynamic> categorySchema;
     switch (name) {
       case 'Room Rent':
         categorySchema = CategoryFieldSchema.roomRentFields;
@@ -451,17 +467,12 @@ class _AddListingScreenState extends State<AddListingScreen> {
         break;
 
       default:
-        return;
+        return null;
     }
 
-    setState(() {
-      if (categorySchema != null) {
-        _categoryFields =
-            (categorySchema['formSchema'] as List)
-                .map((e) => CategoryField.fromJson(e))
-                .toList();
-      }
-    });
+    return (categorySchema['formSchema'] as List)
+        .map((e) => CategoryField.fromJson(e))
+        .toList();
   }
 
   void _prePopulateDynamicForms(Listing listing) {
@@ -542,6 +553,20 @@ class _AddListingScreenState extends State<AddListingScreen> {
       setState(() {
         _categories = categories;
         _categoriesLoaded = true;
+        if (!isEditing) {
+          if (_selectedCategoryId != null &&
+              (_selectedCategoryName == null ||
+                  _selectedCategoryName!.isEmpty)) {
+            _selectedCategoryName = _resolveCategoryNameFromId(
+              _selectedCategoryId,
+            );
+          }
+          if (_categoryFields == null &&
+              _selectedCategoryName != null &&
+              _selectedCategoryName!.isNotEmpty) {
+            _categoryFields = _parseCategoryFields(_selectedCategoryName);
+          }
+        }
       });
     } catch (e) {
       debugPrint(e.toString());
@@ -1509,7 +1534,7 @@ class _AddListingScreenState extends State<AddListingScreen> {
                 setState(() {
                   _selectedCategoryId = id;
                   _selectedCategoryName = name;
-                  _onCategorySelected(name);
+                  _categoryFields = _parseCategoryFields(name);
                   _aiSuggestedTags = [];
                 });
               },

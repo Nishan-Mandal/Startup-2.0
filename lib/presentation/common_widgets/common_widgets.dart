@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:startup_20/core/constants/app_colors.dart';
+import 'package:startup_20/presentation/common_methods/common_methods.dart';
 import 'package:startup_20/presentation/common_methods/searchable_dropdown.dart';
 import 'package:startup_20/presentation/screens/logins/signin_screen.dart';
 import 'package:startup_20/presentation/screens/notification_screen.dart';
@@ -479,7 +480,7 @@ class CommonWidgets {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        listing.address,
+                        CommonMethods.cleanAddress(listing.address),
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.GREY,

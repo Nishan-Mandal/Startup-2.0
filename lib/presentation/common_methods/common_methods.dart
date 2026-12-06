@@ -174,6 +174,23 @@ class CommonMethods {
     );
   }
 
+  static final RegExp _plusCodePrefixRegex = RegExp(
+    r'^[a-zA-Z0-9]+\+[a-zA-Z0-9]{2,4}\s*[,\u2013-]?\s*',
+    caseSensitive: false,
+  );
+
+  /// Strips leading Google Plus Codes / Open Location Codes (e.g. "2P2M+C3Q, ")
+  /// from an address for clean UI display without changing stored raw data.
+  static String cleanAddress(String? address, {String fallback = ''}) {
+    if (address == null) return fallback;
+    final trimmed = address.trim();
+    if (trimmed.isEmpty) return fallback;
+
+    final cleaned = trimmed.replaceFirst(_plusCodePrefixRegex, '').trim();
+    if (cleaned.isNotEmpty) return cleaned;
+    return fallback.isNotEmpty ? fallback : trimmed;
+  }
+
   // ✅ Get address from LatLng
   static Future<String> getAddressFromLatLng(LatLng position) async {
     try {

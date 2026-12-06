@@ -25,6 +25,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 import 'package:startup_20/core/services/listing_deletion_service.dart';
 import 'package:startup_20/core/services/analytics_tracker.dart';
+import 'package:startup_20/presentation/screens/listing_analytics_screen.dart';
 
 class ListingDetailScreen extends StatefulWidget {
   final Listing listing;
@@ -81,9 +82,12 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       _getListingOwner();
       _checkIfFavorite();
       _checkIfLiked();
-      // Web ke view_item telemetry ki tarah listing view GA4 ko dispatch kar rahe hain
+      // Web ke view_item + analytics telemetry ki tarah visit record kar rahe hain
+      final authProvider = Provider.of<AppAuthProvider>(context, listen: false);
       AnalyticsTracker.trackListingView(
         currentListing,
+        firebaseUser: authProvider.firebaseUser,
+        appUser: authProvider.appUser,
         isPreview: widget.isPreview,
       );
     }
@@ -238,10 +242,13 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
   void _trackLead(String type, {String? targetValue}) {
     if (widget.isPreview) return;
+    final authProvider = Provider.of<AppAuthProvider>(context, listen: false);
     AnalyticsTracker.trackOutboundAction(
       listing: currentListing,
       actionType: type,
       targetValue: targetValue,
+      firebaseUser: authProvider.firebaseUser,
+      appUser: authProvider.appUser,
       isPreview: widget.isPreview,
     );
   }
@@ -251,7 +258,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       CommonMethods.navigateToSignInScreen(context);
       return;
     }
-    _trackLead('calls');
+    _trackLead('phone', targetValue: phoneNumber);
     final Uri launchUri = Uri(scheme: 'tel', path: phoneNumber);
     try {
       bool launched = await launchUrl(
@@ -587,7 +594,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
   }
 
   void _shareListing() {
-    _trackLead('shares');
+    _trackLead('share');
     final shareUrl = "https://needmet.in/listing/${currentListing.listingId}";
     SharePlus.instance.share(
       ShareParams(text: 'Check out this listing on NeedMet:\n$shareUrl'),
@@ -1053,6 +1060,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     final today = weekDays[DateTime.now().weekday - 1];
     final todaySchedule = listing.businessHours[today];
     final bool isOpenNow = _isOpenNow(todaySchedule);
+    final String displayAddress = CommonMethods.cleanAddress(listing.address);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
       child: Row(
@@ -1080,9 +1088,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    listing.address.length > 30
-                        ? '${listing.address.substring(0, 30)}...'
-                        : listing.address,
+                    displayAddress.length > 30
+                        ? '${displayAddress.substring(0, 30)}...'
+                        : displayAddress,
                     style: const TextStyle(color: AppColors.GREY),
                   ),
                 ],
@@ -1194,7 +1202,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               _socialIcon(
                 imagePath: 'assets/images/whatsapp.svg',
                 onTap: () {
-                  _trackLead('whatsapp');
+                  _trackLead(
+                    'whatsapp',
+                    targetValue: listing.social['WhatsApp'],
+                  );
                   CommonMethods.openWhatsApp(
                     listing.social['WhatsApp'] ?? '',
                   );
@@ -1273,7 +1284,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
   void _openUrl(String? url) async {
     if (url == null || url.isEmpty) return;
-    _trackLead('website');
+    _trackLead('website', targetValue: url);
     final uri = Uri.parse(url.startsWith('http') ? url : 'https://$url');
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
@@ -3303,64 +3314,31 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               _shareListing();
             },
           ),
-          if (!AppAuthProvider.isAnonymousUser() && !widget.isPreview)
-            appUser?.role == 'admin'
-                ? Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(Icons.edit, color: AppColors.BLACK),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder:
-                                (context) =>
-                                    AddListingScreen(existingListing: listing),
-                          ),
-                        );
-                      },
-                    ),
-
-                    currentListing.isDeleted == true
-                        ? IconButton(
-                          onPressed: () {
-                            _showRestoreDialog();
-                          },
-                          icon: const Icon(Icons.restore, size: 25),
-                          visualDensity: VisualDensity.compact,
-                        )
-                        : IconButton(
-                          onPressed: () {
-                            _showDeleteDialog();
-                          },
-                          icon: Icon(Icons.delete),
-                          // visualDensity: VisualDensity.compact,
-                        ),
-
-                    if (!widget.isPreview &&
-                        currentListing.verifiedBy == null &&
-                        !currentListing.isDeleted)
-                      _isApproving
-                          ? SizedBox(
-                            height: 35,
-                            width: 35,
-                            child: CircularProgressIndicator(
-                              padding: EdgeInsets.all(8),
-                              color: AppColors.THEME_COLOR,
-                            ),
-                          )
-                          : IconButton(
-                            icon: Icon(Icons.task_alt, color: AppColors.GREEN),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              _handleListingApproval();
-                            },
-                          ),
-                  ],
+          if (!AppAuthProvider.isAnonymousUser() &&
+              !widget.isPreview &&
+              appUser?.role == 'admin' &&
+              currentListing.verifiedBy == null &&
+              !currentListing.isDeleted)
+            _isApproving
+                ? SizedBox(
+                  height: 35,
+                  width: 35,
+                  child: CircularProgressIndicator(
+                    padding: EdgeInsets.all(8),
+                    color: AppColors.THEME_COLOR,
+                  ),
                 )
-                : SizedBox(),
-          if (!widget.isPreview && currentListing.verifiedBy != null)
+                : IconButton(
+                  icon: Icon(Icons.task_alt, color: AppColors.GREEN),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    _handleListingApproval();
+                  },
+                ),
+          if (!widget.isPreview &&
+              (currentListing.verifiedBy != null ||
+                  (!AppAuthProvider.isAnonymousUser() &&
+                      appUser?.role == 'admin')))
             PopupMenuButton(
               icon: const Icon(Icons.more_vert, color: Colors.black87),
               shape: RoundedRectangleBorder(
@@ -3368,46 +3346,49 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               ),
               itemBuilder:
                   (context) => [
-                    PopupMenuItem(
-                      value: "share",
-                      child: Row(
-                        children: const [
-                          Icon(Icons.share, color: Colors.blue, size: 20),
-                          SizedBox(width: 10),
-                          Text("Share"),
-                        ],
+                    if (currentListing.verifiedBy != null) ...[
+                      PopupMenuItem(
+                        value: "share",
+                        child: Row(
+                          children: const [
+                            Icon(Icons.share, color: Colors.blue, size: 20),
+                            SizedBox(width: 10),
+                            Text("Share"),
+                          ],
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: "need help",
-                      child: Row(
-                        children: const [
-                          Icon(
-                            Icons.help_outline,
-                            color: AppColors.THEME_COLOR,
-                            size: 20,
-                          ),
-                          SizedBox(width: 10),
-                          Text("Need Help"),
-                        ],
+                      PopupMenuItem(
+                        value: "need help",
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.help_outline,
+                              color: AppColors.THEME_COLOR,
+                              size: 20,
+                            ),
+                            SizedBox(width: 10),
+                            Text("Need Help"),
+                          ],
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: "report",
-                      child: Row(
-                        children: const [
-                          Icon(
-                            Icons.flag_outlined,
-                            color: AppColors.RED,
-                            size: 20,
-                          ),
-                          SizedBox(width: 10),
-                          Text("Report"),
-                        ],
+                      PopupMenuItem(
+                        value: "report",
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.flag_outlined,
+                              color: AppColors.RED,
+                              size: 20,
+                            ),
+                            SizedBox(width: 10),
+                            Text("Report"),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
 
-                    if (currentListing.isClaimed &&
+                    if (currentListing.verifiedBy != null &&
+                        currentListing.isClaimed &&
                         (appUser?.role == 'admin' || appUser?.role == 'sales'))
                       PopupMenuItem(
                         value: "Manage Campaigns",
@@ -3424,7 +3405,76 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                         ),
                       ),
 
-                    if (appUser?.role == 'admin' || appUser?.role == 'sales')
+                    if (currentListing.verifiedBy != null &&
+                        appUser?.role == 'admin')
+                      PopupMenuItem(
+                        value: "Analytics",
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.insights_rounded,
+                              color: AppColors.THEME_COLOR,
+                              size: 20,
+                            ),
+                            SizedBox(width: 10),
+                            Text("Analytics"),
+                          ],
+                        ),
+                      ),
+
+                    if (!AppAuthProvider.isAnonymousUser() &&
+                        appUser?.role == 'admin') ...[
+                      PopupMenuItem(
+                        value: "edit",
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.edit,
+                              color: AppColors.THEME_COLOR,
+                              size: 20,
+                            ),
+                            SizedBox(width: 10),
+                            Text("Edit"),
+                          ],
+                        ),
+                      ),
+                      if (currentListing.isDeleted == true)
+                        PopupMenuItem(
+                          value: "restore",
+                          child: Row(
+                            children: const [
+                              Icon(
+                                Icons.restore,
+                                color: AppColors.GREEN,
+                                size: 20,
+                              ),
+                              SizedBox(width: 10),
+                              Text("Restore"),
+                            ],
+                          ),
+                        )
+                      else
+                        PopupMenuItem(
+                          value: "delete",
+                          child: Row(
+                            children: const [
+                              Icon(
+                                Icons.delete_outline,
+                                color: AppColors.RED,
+                                size: 20,
+                              ),
+                              SizedBox(width: 10),
+                              Text(
+                                "Delete",
+                                style: TextStyle(color: AppColors.RED),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+
+                    if (currentListing.verifiedBy != null &&
+                        (appUser?.role == 'admin' || appUser?.role == 'sales'))
                       PopupMenuItem(
                         value: "Change Owner",
                         child: Row(
@@ -3460,6 +3510,28 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                 } else if (value == 'Manage Campaigns') {
                   CommonMethods.launchWebsite('https://needmet-digital.web.app/');
                   
+                } else if (value == "Analytics") {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (_) =>
+                              ListingAnalyticsScreen(listing: currentListing),
+                    ),
+                  );
+                } else if (value == "edit") {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (context) =>
+                              AddListingScreen(existingListing: listing),
+                    ),
+                  );
+                } else if (value == "delete") {
+                  _showDeleteDialog();
+                } else if (value == "restore") {
+                  _showRestoreDialog();
                 } else if (value == "Change Owner") {
                   _showChangeOwnerBottomSheet();
                 }
@@ -3677,6 +3749,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       CommonMethods.navigateToSignInScreen(context);
       return;
     }
+    _trackLead('support');
 
     final firestore = FirebaseFirestore.instance;
 
