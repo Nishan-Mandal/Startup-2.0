@@ -777,7 +777,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               Expanded(
                                 child: Text(
-                                  listing.address,
+                                  CommonMethods.cleanAddress(listing.address),
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: AppColors.GREY,

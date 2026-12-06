@@ -87,7 +87,7 @@ class Listing {
     required this.ratingStats,
     required this.factorAvgRatings,
     required this.businessHours,
-    this.leads = const {'calls': 0, 'whatsapp': 0, 'directions': 0, 'website': 0, 'shares': 0},
+    this.leads = const {'calls': 0, 'whatsapp': 0, 'directions': 0, 'website': 0, 'shares': 0, 'support': 0},
   });
 
   factory Listing.fromJson(Map<String, dynamic> json) {
@@ -173,7 +173,7 @@ class Listing {
           (json['leads'] as Map<String, dynamic>?)?.map(
             (k, v) => MapEntry(k, (v as num).toInt()),
           ) ??
-          const {'calls': 0, 'whatsapp': 0, 'directions': 0, 'website': 0, 'shares': 0},
+          const {'calls': 0, 'whatsapp': 0, 'directions': 0, 'website': 0, 'shares': 0, 'support': 0},
     );
   }
 

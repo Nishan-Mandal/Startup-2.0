@@ -3,10 +3,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:startup_20/core/constants/app_colors.dart';
+import 'package:startup_20/core/services/analytics_tracker.dart';
 import 'package:startup_20/data/models/listing_model.dart';
 import 'package:startup_20/data/models/review_model.dart';
 import 'package:startup_20/presentation/common_methods/common_methods.dart';
+import 'package:startup_20/presentation/common_widgets/listing_visitors_tab.dart';
+import 'package:startup_20/providers/auth_provider.dart';
 
 class ListingAnalyticsScreen extends StatefulWidget {
   final Listing listing;
@@ -23,6 +27,73 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
 
   // Time range selection: '7d' (7 Days), '30d' (30 Days - default), '90d' (90 Days)
   String _selectedTimeRange = '30d';
+  ListingOverviewAnalytics? _overviewAnalytics;
+  bool _isLoadingOverview = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOverviewAnalytics();
+  }
+
+  void _onTimeRangeSelected(String key) {
+    if (_selectedTimeRange == key) return;
+
+    final cached = AnalyticsTracker.getCachedListingOverviewAnalytics(
+      listingId: widget.listing.listingId,
+      timeRange: key,
+    );
+
+    setState(() {
+      _selectedTimeRange = key;
+      if (cached != null) {
+        _overviewAnalytics = cached;
+        _isLoadingOverview = false;
+      } else {
+        _isLoadingOverview = true;
+      }
+    });
+
+    if (cached == null) {
+      _loadOverviewAnalytics(skipLoadingState: true);
+    }
+  }
+
+  Future<void> _loadOverviewAnalytics({
+    bool forceRefresh = false,
+    bool skipLoadingState = false,
+  }) async {
+    final targetRange = _selectedTimeRange;
+    if (!skipLoadingState && mounted) {
+      final cached =
+          !forceRefresh
+              ? AnalyticsTracker.getCachedListingOverviewAnalytics(
+                listingId: widget.listing.listingId,
+                timeRange: targetRange,
+              )
+              : null;
+      if (cached != null) {
+        setState(() {
+          _overviewAnalytics = cached;
+          _isLoadingOverview = false;
+        });
+        return;
+      }
+      setState(() => _isLoadingOverview = true);
+    }
+
+    final result = await AnalyticsTracker.fetchListingOverviewAnalytics(
+      listingId: widget.listing.listingId,
+      timeRange: targetRange,
+      forceRefresh: forceRefresh,
+    );
+
+    if (!mounted || targetRange != _selectedTimeRange) return;
+    setState(() {
+      _overviewAnalytics = result;
+      _isLoadingOverview = false;
+    });
+  }
 
   // Web analytics doc ke mutabiq baseline multipliers: 0.3x for 7d, 1.0x for 30d, 2.6x for 90d
   double get _timeMultiplier {
@@ -61,7 +132,10 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final isAdmin =
+        context.watch<AppAuthProvider>().appUser?.role == 'admin';
+
+    final scaffold = Scaffold(
       backgroundColor: AppColors.WHITE,
       appBar: AppBar(
         backgroundColor: AppColors.WHITE,
@@ -84,73 +158,121 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(
-            height: 1,
-            color: AppColors.GREY_SHADE_300.withValues(alpha: 0.7),
-          ),
-        ),
+        bottom:
+            isAdmin
+                ? PreferredSize(
+                  preferredSize: const Size.fromHeight(45),
+                  child: Column(
+                    children: [
+                      TabBar(
+                        labelColor: AppColors.THEME_COLOR,
+                        unselectedLabelColor: AppColors.BLACK_54,
+                        indicatorColor: AppColors.THEME_COLOR,
+                        indicatorWeight: 2.5,
+                        labelStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        unselectedLabelStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        tabs: const [
+                          Tab(text: 'Overview'),
+                          Tab(text: 'Visitors & Leads'),
+                        ],
+                      ),
+                      Container(
+                        height: 1,
+                        color: AppColors.GREY_SHADE_300.withValues(alpha: 0.7),
+                      ),
+                    ],
+                  ),
+                )
+                : PreferredSize(
+                  preferredSize: const Size.fromHeight(1),
+                  child: Container(
+                    height: 1,
+                    color: AppColors.GREY_SHADE_300.withValues(alpha: 0.7),
+                  ),
+                ),
       ),
-      body: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('listings')
-            .doc(widget.listing.listingId)
-            .snapshots(),
-        builder: (context, snapshot) {
-          Listing currentListing = widget.listing;
-          if (snapshot.hasData &&
-              snapshot.data != null &&
-              snapshot.data!.data() != null) {
-            final data = snapshot.data!.data() as Map<String, dynamic>;
-            if (!data.containsKey('listingId') || data['listingId'] == null) {
-              data['listingId'] = snapshot.data!.id;
-            }
-            currentListing = Listing.fromJson(data);
-          }
-
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 1. Store Header Strip
-                _buildStoreHeader(currentListing),
-                _buildSectionDivider(),
-
-                // 2. Time Range Selector Bar (7d / 30d / 90d)
-                _buildTimeRangeSelector(),
-                _buildSectionDivider(),
-
-                // 3. Overview Metrics (2x2 Grid)
-                _buildOverviewMetricsSection(currentListing),
-                _buildSectionDivider(),
-
-                // 4. Customer Leads Bar Chart (fl_chart) + Lead Conversion
-                _buildLeadsBarChartSection(currentListing),
-                _buildSectionDivider(),
-
-                // 5. Ratings & Breakdown (aligned with ListingDetailScreen)
-                _buildRatingDistributionSection(currentListing),
-
-                // 6. Factor Performance (if available)
-                if (currentListing.factorAvgRatings.isNotEmpty) ...[
-                  _buildSectionDivider(),
-                  _buildFactorRatingsSection(currentListing),
+      body:
+          isAdmin
+              ? TabBarView(
+                children: [
+                  _buildOverviewBody(),
+                  ListingVisitorsTab(listingId: widget.listing.listingId),
                 ],
-                _buildSectionDivider(),
+              )
+              : _buildOverviewBody(),
+    );
 
-                // 7. Customer Feedback & Reviews
-                _buildReviewsFeedSection(currentListing),
-                _buildSectionDivider(),
+    if (isAdmin) {
+      return DefaultTabController(length: 2, child: scaffold);
+    }
+    return scaffold;
+  }
 
-                // 8. Store Profile Health
-                _buildStoreHealthSection(currentListing),
-                const SizedBox(height: 28),
+  Widget _buildOverviewBody() {
+    return StreamBuilder<DocumentSnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('listings')
+          .doc(widget.listing.listingId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        Listing currentListing = widget.listing;
+        if (snapshot.hasData &&
+            snapshot.data != null &&
+            snapshot.data!.data() != null) {
+          final data = snapshot.data!.data() as Map<String, dynamic>;
+          if (!data.containsKey('listingId') || data['listingId'] == null) {
+            data['listingId'] = snapshot.data!.id;
+          }
+          currentListing = Listing.fromJson(data);
+        }
+
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. Store Header Strip
+              _buildStoreHeader(currentListing),
+              _buildSectionDivider(),
+
+              // 2. Time Range Selector Bar (7d / 30d / 90d)
+              _buildTimeRangeSelector(),
+              _buildSectionDivider(),
+
+              // 3. Overview Metrics (2x2 Grid)
+              _buildOverviewMetricsSection(currentListing),
+              _buildSectionDivider(),
+
+              // 4. Customer Leads Bar Chart (fl_chart) + Lead Conversion
+              _buildLeadsBarChartSection(currentListing),
+              _buildSectionDivider(),
+
+              // 5. Ratings & Breakdown (aligned with ListingDetailScreen)
+              _buildRatingDistributionSection(currentListing),
+
+              // 6. Factor Performance (if available)
+              if (currentListing.factorAvgRatings.isNotEmpty) ...[
+                _buildSectionDivider(),
+                _buildFactorRatingsSection(currentListing),
               ],
-            ),
-          );
-        },
-      ),
+              _buildSectionDivider(),
+
+              // 7. Customer Feedback & Reviews
+              _buildReviewsFeedSection(currentListing),
+              _buildSectionDivider(),
+
+              // 8. Store Profile Health
+              _buildStoreHealthSection(currentListing),
+              const SizedBox(height: 28),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -268,9 +390,10 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
                     const SizedBox(width: 3),
                     Expanded(
                       child: Text(
-                        listing.address.isNotEmpty
-                            ? listing.address
-                            : "No address provided",
+                        CommonMethods.cleanAddress(
+                          listing.address,
+                          fallback: "No address provided",
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -318,64 +441,11 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
           ),
           const Spacer(),
           // Web dashboard ke mutabiq 3 options: 7d, 30d (default), 90d
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: AppColors.GREY_SHADE_50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: AppColors.GREY_SHADE_300.withValues(alpha: 0.8),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildTimeRangePill('7d', '7D'),
-                _buildTimeRangePill('30d', '30D'),
-                _buildTimeRangePill('90d', '90D'),
-              ],
-            ),
+          _TimeRangeSlidingSwitch(
+            selectedRange: _selectedTimeRange,
+            onSelect: _onTimeRangeSelected,
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildTimeRangePill(String key, String label) {
-    final isSelected = _selectedTimeRange == key;
-    return GestureDetector(
-      onTap: () {
-        if (_selectedTimeRange != key) {
-          setState(() {
-            _selectedTimeRange = key;
-          });
-        }
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeInOut,
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.THEME_COLOR : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: AppColors.THEME_COLOR.withValues(alpha: 0.28),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1.5),
-                  ),
-                ]
-              : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-            color: isSelected ? AppColors.WHITE : AppColors.BLACK_54,
-          ),
-        ),
       ),
     );
   }
@@ -384,8 +454,12 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
   // 3. OVERVIEW KPI METRICS (2x2 Flat Bordered Tiles)
   // ==============================================================
   Widget _buildOverviewMetricsSection(Listing listing) {
-    // Selected time range ke hisab se dynamically calculated numbers
-    final scaledViews = _scaleValue(listing.views);
+    final bool showLoadingViews =
+        _isLoadingOverview && _overviewAnalytics == null;
+    final String viewsDisplay =
+        showLoadingViews
+            ? "—"
+            : "${_overviewAnalytics != null ? _overviewAnalytics!.views : _scaleValue(listing.views)}";
     final scaledLikes = _scaleValue(listing.likes);
 
     return Padding(
@@ -404,21 +478,7 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
                   color: AppColors.BLACK,
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.THEME_COLOR.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  _getTimeRangeLabel(),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.THEME_COLOR,
-                  ),
-                ),
-              ),
+              _buildSoftTagPill(_getTimeRangeLabel()),
             ],
           ),
           const SizedBox(height: 12),
@@ -427,8 +487,8 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
               Expanded(
                 child: _buildKpiTile(
                   title: "Total Views",
-                  value: "$scaledViews",
-                  subtitle: "${_getTimeRangeLabel()} visits",
+                  value: viewsDisplay,
+                  subtitle: "${_getTimeRangeLabel()} • All-time: ${listing.views}",
                   icon: Icons.visibility_outlined,
                 ),
               ),
@@ -516,6 +576,8 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
           const SizedBox(height: 2),
           Text(
             subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 11,
               color: AppColors.GREY,
@@ -530,15 +592,53 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
   // 4. CUSTOMER LEADS & INQUIRIES (fl_chart Bar Chart)
   // ==============================================================
   Widget _buildLeadsBarChartSection(Listing listing) {
-    // Time range ke mutabiq scaled leads data
-    final calls = _scaleValue(listing.leads['calls'] ?? 0);
-    final whatsapp = _scaleValue(listing.leads['whatsapp'] ?? 0);
-    final directions = _scaleValue(listing.leads['directions'] ?? 0);
-    final website = _scaleValue(listing.leads['website'] ?? 0);
-    final shares = _scaleValue(listing.leads['shares'] ?? 0);
+    final bool isInitialLoading =
+        _isLoadingOverview && _overviewAnalytics == null;
+    final calls =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.calls
+                : _scaleValue(listing.leads['calls'] ?? 0));
+    final whatsapp =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.whatsapp
+                : _scaleValue(listing.leads['whatsapp'] ?? 0));
+    final directions =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.directions
+                : _scaleValue(listing.leads['directions'] ?? 0));
+    final website =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.website
+                : _scaleValue(listing.leads['website'] ?? 0));
+    final shares =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.shares
+                : _scaleValue(listing.leads['shares'] ?? 0));
+    final support =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.support
+                : _scaleValue(listing.leads['support'] ?? 0));
 
-    final totalLeads = calls + whatsapp + directions + website + shares;
-    final scaledViews = _scaleValue(listing.views);
+    final totalLeads =
+        calls + whatsapp + directions + website + shares + support;
+    final effectiveViews =
+        isInitialLoading
+            ? 0
+            : (_overviewAnalytics != null
+                ? _overviewAnalytics!.views
+                : _scaleValue(listing.views));
 
     final List<Map<String, dynamic>> barData = [
       {'label': 'Calls', 'value': calls, 'icon': Icons.call_outlined},
@@ -546,6 +646,7 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
       {'label': 'Maps', 'value': directions, 'icon': Icons.directions_outlined},
       {'label': 'Web', 'value': website, 'icon': Icons.language_outlined},
       {'label': 'Shares', 'value': shares, 'icon': Icons.share_outlined},
+      {'label': 'Support', 'value': support, 'icon': Icons.support_agent_outlined},
     ];
 
     final maxVal = barData
@@ -562,29 +663,30 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                "Customer Leads",
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.BLACK,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.THEME_COLOR.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  "$totalLeads Total ($_selectedTimeRange)",
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.THEME_COLOR,
+              Row(
+                children: [
+                  const Text(
+                    "Customer Leads",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.BLACK,
+                    ),
                   ),
-                ),
+                  if (_isLoadingOverview) ...[
+                    const SizedBox(width: 8),
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.THEME_COLOR,
+                      ),
+                    ),
+                  ],
+                ],
               ),
+              _buildSoftTagPill("$totalLeads Total ($_selectedTimeRange)"),
             ],
           ),
           const SizedBox(height: 3),
@@ -669,7 +771,7 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
                           child: Text(
                             item['label'],
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 10.5,
                               fontWeight: isTouched
                                   ? FontWeight.bold
                                   : FontWeight.w500,
@@ -731,49 +833,101 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
             ),
           ),
 
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: barData.map((e) {
-              return Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.GREY_SHADE_50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: AppColors.GREY_SHADE_300.withValues(alpha: 0.7),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      e['icon'] as IconData,
-                      size: 13,
-                      color: AppColors.THEME_COLOR,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      "${e['label']}: ${e['value']}",
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.BLACK,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
+          const SizedBox(height: 16),
+          Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(child: _buildLeadSummaryPill(barData[0])),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildLeadSummaryPill(barData[1])),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildLeadSummaryPill(barData[2])),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: _buildLeadSummaryPill(barData[3])),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildLeadSummaryPill(barData[4])),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildLeadSummaryPill(barData[5])),
+                ],
+              ),
+            ],
           ),
 
           // Web telemetry standard ke according Lead Conversion Banner (Section 7.6)
-          _buildConversionBanner(totalLeads, scaledViews),
+          _buildConversionBanner(totalLeads, effectiveViews),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLeadSummaryPill(Map<String, dynamic> item) {
+    final int value = item['value'] as int;
+    final bool hasLeads = value > 0;
+    final IconData icon = item['icon'] as IconData;
+    final String label = item['label'] as String;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color:
+            hasLeads
+                ? AppColors.THEME_COLOR.withValues(alpha: 0.09)
+                : AppColors.GREY_SHADE_50,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 14,
+            color: hasLeads ? AppColors.THEME_COLOR : AppColors.BLACK_54,
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: hasLeads ? FontWeight.w600 : FontWeight.w500,
+                color: hasLeads ? AppColors.BLACK : AppColors.BLACK_54,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            "$value",
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.bold,
+              color: hasLeads ? AppColors.THEME_COLOR : AppColors.BLACK,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSoftTagPill(String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.THEME_COLOR.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+          color: AppColors.BLACK,
+        ),
       ),
     );
   }
@@ -798,13 +952,10 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
 
     return Container(
       margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        color: badgeColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: badgeColor.withValues(alpha: 0.25),
-        ),
+        color: badgeColor.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
@@ -819,10 +970,10 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
                   children: [
                     Text(
                       convTitle,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: badgeColor,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.BLACK,
                       ),
                     ),
                     Text(
@@ -1442,6 +1593,149 @@ class _ListingAnalyticsScreenState extends State<ListingAnalyticsScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _TimeRangeSlidingSwitch extends StatefulWidget {
+  final String selectedRange;
+  final ValueChanged<String> onSelect;
+
+  const _TimeRangeSlidingSwitch({
+    required this.selectedRange,
+    required this.onSelect,
+  });
+
+  @override
+  State<_TimeRangeSlidingSwitch> createState() =>
+      _TimeRangeSlidingSwitchState();
+}
+
+class _TimeRangeSlidingSwitchState extends State<_TimeRangeSlidingSwitch>
+    with SingleTickerProviderStateMixin {
+  static const List<({String key, String label})> _options = [
+    (key: '7d', label: '7D'),
+    (key: '30d', label: '30D'),
+    (key: '90d', label: '90D'),
+  ];
+
+  late final AnimationController _controller;
+
+  int _indexFor(String range) {
+    if (range == '7d') return 0;
+    if (range == '90d') return 2;
+    return 1;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      lowerBound: 0.0,
+      upperBound: 2.0,
+      value: _indexFor(widget.selectedRange).toDouble(),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _TimeRangeSlidingSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedRange != widget.selectedRange) {
+      _controller.animateTo(
+        _indexFor(widget.selectedRange).toDouble(),
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: Container(
+        width: 162,
+        height: 34,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0F2F4),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.grey.shade300),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final segmentWidth = constraints.maxWidth / _options.length;
+            return AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final double pos = _controller.value;
+                return Stack(
+                  children: [
+                    Positioned(
+                      left: pos * segmentWidth,
+                      top: 0,
+                      bottom: 0,
+                      width: segmentWidth,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors.THEME_COLOR,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.THEME_COLOR.withValues(
+                                alpha: 0.28,
+                              ),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: List.generate(_options.length, (index) {
+                        final option = _options[index];
+                        final double closeness =
+                            (1.0 - (pos - index).abs()).clamp(0.0, 1.0);
+                        return Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => widget.onSelect(option.key),
+                            child: Center(
+                              child: Text(
+                                option.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.lerp(
+                                    FontWeight.w600,
+                                    FontWeight.bold,
+                                    closeness,
+                                  ),
+                                  color: Color.lerp(
+                                    const Color(0xFF555555),
+                                    AppColors.WHITE,
+                                    closeness,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
     );
   }
 }

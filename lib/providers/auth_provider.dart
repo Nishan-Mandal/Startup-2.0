@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:startup_20/core/services/visit_tracking_service.dart';
 import 'package:startup_20/data/models/user_model.dart';
 
 class AppAuthProvider with ChangeNotifier {
@@ -39,11 +40,23 @@ class AppAuthProvider with ChangeNotifier {
     _fetchAppUser(user.uid);
   }
 
-  /// Fetch user data only once (no stream)
+  /// Fetch user data with cache-first lookup and server fallback
   Future<void> _fetchAppUser(String uid) async {
     try {
-      final doc = await _db.collection('users').doc(uid).get(const GetOptions(source: Source.cache));
-      if (doc.exists) {
+      DocumentSnapshot<Map<String, dynamic>> doc;
+      try {
+        doc = await _db
+            .collection('users')
+            .doc(uid)
+            .get(const GetOptions(source: Source.cache));
+        if (!doc.exists) {
+          doc = await _db.collection('users').doc(uid).get();
+        }
+      } catch (_) {
+        doc = await _db.collection('users').doc(uid).get();
+      }
+
+      if (doc.exists && doc.data() != null) {
         _appUser = AppUser.fromMap(doc.data()!, doc.id);
       } else {
         _appUser = null;
@@ -66,6 +79,7 @@ class AppAuthProvider with ChangeNotifier {
 
   Future<void> signOut() async {
     await _auth.signOut();
+    await VisitTrackingService.markAuthLogout();
     _appUser = null;
     notifyListeners();
   }
